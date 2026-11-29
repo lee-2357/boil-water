@@ -11,7 +11,7 @@ module pc_temperature_command #(
     input wire clk, reset_n, rx,
     output reg [31:0] target_mdeg,
     output reg target_valid,
-    output reg run_valid, stop_valid, heartbeat_valid
+    output reg run_valid, stop_valid, heartbeat_valid, reset_valid
 );
     wire [7:0] rx_data;
     wire rx_valid, rx_error;
@@ -20,7 +20,7 @@ module pc_temperature_command #(
         .valid(rx_valid),.framing_error(rx_error));
     localparam integer IDLE_CYCLES=(CLK_HZ/1000)*IDLE_MS;
     reg [31:0] idle_count;
-    reg [31:0] command_word;
+    reg [39:0] command_word;
     reg [2:0] word_length;
     reg word_error;
     reg active, bad, negative, digit_seen, point_seen, trailing;
@@ -43,13 +43,15 @@ module pc_temperature_command #(
     endtask
     task commit_token;
         begin
-            if (active && !word_error && word_length == 3 && command_word == 32'h0052554e) begin
+            if (active && !word_error && word_length == 3 && command_word == 40'h000052554e) begin
                 run_valid <= 1;
                 heartbeat_valid <= 1;
-            end else if (active && !word_error && word_length == 4 && command_word == 32'h53544f50) begin
+            end else if (active && !word_error && word_length == 4 && command_word == 40'h0053544f50) begin
                 stop_valid <= 1;
-            end else if (active && !word_error && word_length == 4 && command_word == 32'h50494e47) begin
+            end else if (active && !word_error && word_length == 4 && command_word == 40'h0050494e47) begin
                 heartbeat_valid <= 1;
+            end else if (active && !word_error && word_length == 5 && command_word == 40'h5245534554) begin
+                reset_valid <= 1;
             end else if(active && digit_seen && !bad) begin
                 if(negative || magnitude<10000) target_mdeg<=10000;
                 else if(magnitude>80000) target_mdeg<=80000;
@@ -64,9 +66,9 @@ module pc_temperature_command #(
             clear_token;
             target_mdeg<=(DEFAULT_TARGET_MDEG<10000)?10000:
                 ((DEFAULT_TARGET_MDEG>80000)?80000:DEFAULT_TARGET_MDEG);
-            target_valid<=0; run_valid<=0; stop_valid<=0; heartbeat_valid<=0;
+            target_valid<=0; run_valid<=0; stop_valid<=0; heartbeat_valid<=0; reset_valid<=0;
         end else begin
-            target_valid<=0; run_valid<=0; stop_valid<=0; heartbeat_valid<=0;
+            target_valid<=0; run_valid<=0; stop_valid<=0; heartbeat_valid<=0; reset_valid<=0;
             if(rx_error) begin
                 // Keep a poisoned token until a delimiter/idle; never accept
                 // a suffix after a damaged UART byte as a new setpoint.
@@ -79,8 +81,8 @@ module pc_temperature_command #(
                 end else begin
                     active<=1;
                     if(trailing) begin bad<=1; word_error<=1; end
-                    if(word_length < 5) word_length <= word_length + 1;
-                    if(word_length < 4) command_word <= {command_word[23:0], rx_data};
+                    if(word_length < 6) word_length <= word_length + 1;
+                    if(word_length < 5) command_word <= {command_word[31:0], rx_data};
                     if(is_digit) begin
                         digit_seen<=1;
                         if(point_seen) begin

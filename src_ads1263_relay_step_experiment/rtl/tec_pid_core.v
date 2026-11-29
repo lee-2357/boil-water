@@ -29,7 +29,7 @@ module tec_uart_tx #(parameter integer CLK_HZ=50_000_000, BAUD=115200) (
 endmodule
 
 module tec_pid_fixed #(
-    parameter integer KP_Q8=2560, KI_Q8=13, KD_Q8=512,
+    parameter integer KP_Q8=2560, KP_HIGH_Q8=400000, KI_Q8=13, KD_Q8=512,
     LIMIT_PERMILLE=800
 ) (
     input wire clk, reset_n, enable, tick,
@@ -72,12 +72,12 @@ module tec_pid_fixed #(
                 previous_temp_mdeg<=temperature_mdeg; previous_valid<=1; state<=1;
             end
             1: begin
-                p_term<=error_mdeg*$signed(KP_Q8);
+                p_term<=error_mdeg*$signed((target_mdeg>=32'd51000) ? KP_HIGH_Q8 : KP_Q8);
                 i_step<=error_mdeg*$signed(KI_Q8);
                 d_term<=delta_mdeg*$signed(KD_Q8); state<=2;
             end
             2: begin
-                candidate_i<=integral_q8+i_step;
+                candidate_i <= error_mdeg>0 ? integral_q8 : integral_q8+i_step;
                 state<=3;
             end
             3: begin
@@ -130,45 +130,39 @@ module tec_bridge_pwm #(
 );
     localparam integer PERIOD=CLK_HZ/PWM_HZ;
     localparam integer CW=(PERIOD<2)?1:$clog2(PERIOD);
-    localparam integer OFF_PERIODS=(REVERSE_OFF_MS*PWM_HZ+999)/1000;
     reg [CW-1:0] counter;
     reg [15:0] magnitude;
-    reg direction; // 0 cool, 1 heat
-    reg [31:0] off_remaining;
-    wire [15:0] requested_abs=command_permille[15] ? -command_permille : command_permille;
-    wire [15:0] requested=(requested_abs>LIMIT_PERMILLE)?LIMIT_PERMILLE:requested_abs;
+    // Negative PID command alone requests heat. Cooling/zero command gates
+    // both enables and PWM immediately, independent of the previous duty.
+    wire heat_requested=command_permille<0;
+    wire [15:0] requested_abs=-command_permille;
+    wire [15:0] requested=requested_abs>LIMIT_PERMILLE ? LIMIT_PERMILLE : requested_abs;
     wire [31:0] high_counts;
     generate
-        // At 50 MHz / 1 kHz PERIOD=50000. This is exactly magnitude*50,
-        // with no division and no change to PWM duty or period.
         if(PERIOD%1000==0) begin : g_exact_period
             assign high_counts=magnitude*(PERIOD/1000);
         end else begin : g_fractional_period
-            assign high_counts=(magnitude*PERIOD)/1000;
+            assign high_counts=(magnitude*32'd1*PERIOD)/1000;
         end
     endgenerate
-    wire bridge_on=reset_n && enable && (off_remaining==0) && (magnitude!=0);
+    wire bridge_on=reset_n && enable && heat_requested && magnitude!=0;
     always @(posedge clk) begin
-        if (!reset_n || !enable) begin counter<=0; magnitude<=0; direction<=0; off_remaining<=0; end
-        else if (counter==PERIOD-1) begin
-            counter<=0;
-            if (off_remaining!=0) begin magnitude<=0; off_remaining<=off_remaining-1'b1; end
-            else if (requested!=0 && command_permille[15]!=direction) begin
-                magnitude<=0; direction<=command_permille[15]; off_remaining<=OFF_PERIODS;
-            end else if (magnitude<requested) begin
-                if (requested-magnitude>SLEW_PER_PERIOD) magnitude<=magnitude+SLEW_PER_PERIOD;
-                else magnitude<=requested;
-            end else if (magnitude>requested) begin
-                if (magnitude-requested>SLEW_PER_PERIOD) magnitude<=magnitude-SLEW_PER_PERIOD;
-                else magnitude<=requested;
-            end
-        end else counter<=counter+1'b1;
+        if(!reset_n || !enable || !heat_requested) begin
+            counter<=0; magnitude<=0;
+        end else if(counter==PERIOD-1) begin
+            counter<=0; magnitude<=requested;
+        end else begin
+            counter<=counter+1'b1;
+            if(counter==0) magnitude<=requested;
+        end
     end
-    assign r_pwm=bridge_on && !direction && (counter<high_counts);
-    assign l_pwm=bridge_on &&  direction && (counter<high_counts);
+    // H20=LPWM is the established heating polarity. H19=RPWM stays LOW.
+    assign r_pwm=1'b0;
+    assign l_pwm=bridge_on && counter<high_counts;
     assign r_en=bridge_on;
     assign l_en=bridge_on;
-    assign applied_permille=bridge_on ? (direction ? -$signed(magnitude) : $signed(magnitude)) : 16'sd0;
+    assign applied_permille=bridge_on ? -$signed(magnitude) : 16'sd0;
+
 endmodule
 
 module tec_pc_reporter #(

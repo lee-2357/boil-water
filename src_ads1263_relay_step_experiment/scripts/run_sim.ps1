@@ -10,12 +10,12 @@ Push-Location $taskWork
 try {
     & "$VivadoBin/xvlog.bat" -prj files.prj
     if($LASTEXITCODE -ne 0){throw 'xvlog failed'}
-    foreach($taskTop in @('tb_relay_window','tb_relay_system')) {
+    foreach($taskTop in @('tb_relay_window','tb_relay_system','tb_heat_modes','tb_adc_filter','tb_kp_switch')) {
         & "$VivadoBin/xelab.bat" "work.$taskTop" -s $taskTop
         if($LASTEXITCODE -ne 0){throw 'xelab failed'}
         & "$VivadoBin/xsim.bat" $taskTop -runall -log "../reports/$taskTop.log"
         if($LASTEXITCODE -ne 0){throw 'xsim failed'}
-        if(-not (Select-String "../reports/$taskTop.log" -Pattern 'ALL RELAY .* TESTS PASSED' -Quiet)){
+        if(-not (Select-String "../reports/$taskTop.log" -Pattern 'ALL (RELAY .*|HEAT MODE|ADC FILTER) TESTS PASSED|KP SWITCH TEST PASSED' -Quiet)){
             throw "$taskTop did not pass"
         }
     }

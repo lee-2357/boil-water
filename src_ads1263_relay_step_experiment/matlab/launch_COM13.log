@@ -1,0 +1,12 @@
+
+	Sponsored License -- for use in support of a program or activity sponsored by MathWorks.
+	Not for government, commercial or other non-sponsored organizational use.
+
+{错误使用 serialport (第 121 行)
+无法连接到端口 'COM13' 上的 serialport 设备。请确认设备已连接到该端口，该端口未被占用，并且设备支持所有 serialport 输入实参和形参值。
+请参阅 <a href="matlab: helpview('matlab', 'serialport_connectError')">相关文档</a> 了解故障排除步骤。
+
+出错 water_staircase (第 18 行)
+sp = serialport(port,115200,'Timeout',0.25);
+     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+} 

@@ -1,0 +1,13 @@
+2026-11-28 verification (Vivado 2025.2, XC7Z020CLG484-1)
+Host heartbeat timeout removed; RUN/STOP and sensor protections retained.
+Temperature upper bound 85 C; target command bound remains 80 C.
+Full dual heat >0.5 C deficit; dual PID 0.3..0.5; bridge only <=0.2; hysteresis 0.2..0.3.
+tb_heat_modes: 20 checks passed (including no PING,85/85.001 C,STOP,ADC,sensor timeout).
+tb_relay_system: 16 checks passed; tb_relay_window passed.
+Python client: 6 tests passed, including 100% telemetry.
+MATLAB R2025b: offline selftest passed; checkcode returned no findings.
+Vivado synthesis, implementation, write_bitstream completed successfully.
+Timing: WNS 0.541 ns, WHS 0.028 ns, TNS/THS 0; all user timing constraints met.
+DRC has warnings (DSP pipelining, PS7); no errors blocking bitstream generation.
+Source/build verification only: no board programming or live heating performed.
+Build project: F:/workplaces/vivado_fpga/relay85_build/relay_step_experiment.xpr

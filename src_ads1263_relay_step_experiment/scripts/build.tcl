@@ -15,5 +15,5 @@ foreach delay_type {max min} {
     }
 }
 file mkdir [file join $root output]
-file copy -force [file join $root vivado_project relay_step_experiment.runs impl_1 smart_zynq_ads1263_tec_pid.bit] [file join $root output relay_step_experiment.bit]
+file copy -force [file join [get_property DIRECTORY [get_runs impl_1]] smart_zynq_ads1263_tec_pid.bit] [file join $root output relay_step_experiment.bit]
 puts "RELAY_BUILD_SUCCESS"

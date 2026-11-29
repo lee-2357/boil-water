@@ -27,6 +27,9 @@ class ExperimentTests(unittest.TestCase):
         self.assertEqual(sample.pwm, -25)
         self.assertEqual(sample.heater_duty, 20)
         self.assertEqual(sample.sequence, 65535)
+        full = parse_report(LINE.replace("-025.0%", "-100.0%").replace("020.0%", "100.0%"))
+        self.assertEqual(full.pwm, -100)
+        self.assertEqual(full.heater_duty, 100)
         self.assertIsNone(parse_report("T=+0020.600C,SP=+0030.000C,U=-025.0%,S=R,F=0"))
 
     def test_stable_duration_and_excursion(self):

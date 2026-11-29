@@ -38,8 +38,8 @@ def parse_report(line):
     t, sp, pwm, state, fault, duty, relay, enabled, sequence = match.groups()
     sample = Sample(float(t), float(sp), float(pwm), state, int(fault),
                     float(duty), int(relay), int(enabled), int(sequence))
-    if not (0 <= sample.sequence < 65536 and -80 <= sample.pwm <= 0
-            and 0 <= sample.heater_duty <= 80):
+    if not (0 <= sample.sequence < 65536 and -100 <= sample.pwm <= 0
+            and 0 <= sample.heater_duty <= 100):
         raise RuntimeError("Telemetry range mismatch; verify the relay firmware version")
     return sample
 
@@ -304,12 +304,12 @@ def main():
     finally:
         try:
             if not link.stop():
-                print("Output-off acknowledgement missing; FPGA heartbeat watchdog expires after 3 s")
+                print("Output-off acknowledgement missing; no heartbeat watchdog; use KEY1 or disconnect heater power")
                 exit_code = exit_code or 1
             else:
                 print("FPGA confirmed both heater outputs OFF")
         except Exception as error:
-            print("STOP could not be confirmed:", error, "; FPGA watchdog requires 3 s without heartbeat")
+            print("STOP could not be confirmed:", error, "; no heartbeat watchdog; use KEY1 or disconnect heater power")
             exit_code = exit_code or 1
         port.close()
     print("Results:", output)

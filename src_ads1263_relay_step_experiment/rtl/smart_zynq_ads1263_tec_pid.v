@@ -5,9 +5,9 @@
 module smart_zynq_ads1263_tec_pid #(
     parameter integer CLK_HZ=50000000, BAUD=115200, PWM_HZ=1000,
     TARGET_TEMP_MDEG=40000, CONTROL_MS=500,
-    KP_Q8=2560, KI_Q8=13, KD_Q8=512,
-    MAX_DUTY_PERMILLE=800, SLEW_PER_PWM=2, REVERSE_OFF_MS=20,
-    MIN_TEMP_MDEG=-20000, MAX_TEMP_MDEG=80000, SENSOR_TIMEOUT_MS=2000,
+    KP_Q8=100000, KP_HIGH_Q8=400000, KI_Q8=13, KD_Q8=512,
+    MAX_DUTY_PERMILLE=1000, SLEW_PER_PWM=2, REVERSE_OFF_MS=20,
+    MIN_TEMP_MDEG=-20000, MAX_TEMP_MDEG=85000, SENSOR_TIMEOUT_MS=2000,
     GOOD_FRAMES_REQUIRED=3, REPORT_MS=500, POR_CYCLES=65536,
     AO_BASELINE_UV=2500000, AO_R_SCALE_NUM=40000, AO_R_SCALE_DEN=42933,
     // One-point room calibration: 20.600 C reference - 18.603 C reading.
@@ -21,15 +21,20 @@ module smart_zynq_ads1263_tec_pid #(
 );
     (* ASYNC_REG="TRUE",SHREG_EXTRACT="NO" *) reg [1:0] reset_sync=0;
     reg [31:0] por_count=0;
+    wire reset_valid;
+    // Reload POR from the decoded command; parser then resets itself. No
+    // combinational feedback: the POR register stretches the reset pulse.
+    wire reset_ok;
+
     always @(posedge clk_50 or negedge rst_n) begin
         if(!rst_n) reset_sync<=0;
         else reset_sync<={reset_sync[0],1'b1};
     end
     always @(posedge clk_50) begin
-        if(!reset_sync[1]) por_count<=0;
+        if(!reset_sync[1] || reset_valid) por_count<=0;
         else if(por_count<POR_CYCLES) por_count<=por_count+1'b1;
     end
-    wire reset_ok=rst_n && reset_sync[1] && (por_count==POR_CYCLES);
+    assign reset_ok=rst_n && reset_sync[1] && (por_count==POR_CYCLES) && !reset_valid;
     wire adc_event, adc_quality, adc_ready;
     wire [7:0] adc_error_code, adc_id, adc_status;
     wire signed [31:0] voltage_uv;
@@ -49,7 +54,7 @@ module smart_zynq_ads1263_tec_pid #(
         .DEFAULT_TARGET_MDEG(TARGET_TEMP_MDEG)) u_command (
         .clk(clk_50),.reset_n(reset_ok),.rx(pc_uart_rx),
         .target_mdeg(target_mdeg),.target_valid(target_valid),
-        .run_valid(run_valid),.stop_valid(stop_valid),.heartbeat_valid(heartbeat_valid));
+        .run_valid(run_valid),.stop_valid(stop_valid),.heartbeat_valid(heartbeat_valid),.reset_valid(reset_valid));
     wire [31:0] resistance_mohm;
     pt1000_ao_temperature #(.BASELINE_UV(AO_BASELINE_UV),
         .R_SCALE_NUM(AO_R_SCALE_NUM),.R_SCALE_DEN(AO_R_SCALE_DEN),
@@ -62,7 +67,7 @@ module smart_zynq_ads1263_tec_pid #(
     wire [3:0] fault_code;
     tec_temperature_control #(.CLK_HZ(CLK_HZ),.BAUD(BAUD),.PWM_HZ(PWM_HZ),
         .CONTROL_MS(CONTROL_MS),
-        .KP_Q8(KP_Q8),.KI_Q8(KI_Q8),.KD_Q8(KD_Q8),
+        .KP_Q8(KP_Q8),.KP_HIGH_Q8(KP_HIGH_Q8),.KI_Q8(KI_Q8),.KD_Q8(KD_Q8),
         .MAX_DUTY_PERMILLE(MAX_DUTY_PERMILLE),.SLEW_PER_PWM(SLEW_PER_PWM),
         .REVERSE_OFF_MS(REVERSE_OFF_MS),.MIN_TEMP_MDEG(MIN_TEMP_MDEG),.MAX_TEMP_MDEG(MAX_TEMP_MDEG),
         .SENSOR_TIMEOUT_MS(SENSOR_TIMEOUT_MS),.GOOD_FRAMES_REQUIRED(GOOD_FRAMES_REQUIRED),
@@ -72,7 +77,7 @@ module smart_zynq_ads1263_tec_pid #(
         .sample_good(temperature_good),.sample_temperature_mdeg(temperature_mdeg),
         .target_mdeg(target_mdeg),.target_changed(target_valid),
         .run_valid(run_valid),.stop_valid(stop_valid),.heartbeat_valid(heartbeat_valid),
-        .adc_ready(adc_ready),.adc_fault(adc_event && !adc_quality),
+        .adc_ready(adc_ready),.adc_fault(adc_event && !adc_quality),.adc_event(adc_event),.adc_error_code(adc_error_code),
         .pc_uart_tx(pc_uart_tx),.r_pwm(r_pwm),.l_pwm(l_pwm),.r_en(r_en),.l_en(l_en),
         .control_enable(control_enable),.fault_latched(fault_latched),.fault_code(fault_code),
         .heater_relay(heater_relay));

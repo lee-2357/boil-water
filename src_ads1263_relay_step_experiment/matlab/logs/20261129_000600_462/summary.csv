@@ -1,0 +1,3 @@
+target_C,stable_seconds,mean_C,min_C,max_C,slope_C_per_min,mean_ceramic_PWM_percent,mean_relay_window_percent
+40.0,300.923,39.971094,39.822000,40.074000,0.001381,14.000,0.000
+50.0,300.855,49.938505,49.822000,50.053000,0.004081,24.775,0.000
