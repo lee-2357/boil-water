@@ -1,5 +1,5 @@
 function outputDir = water_staircase(port)
-% WATER_STAIRCASE Read/log at 1 Hz; 40:10:80 C, five minutes stable per stage.
+% WATER_STAIRCASE Read/log at 1 Hz; heat to 70 C and verify stability.
 % Run: water_staircase("COM18"). This sends RUN and starts actual heating.
 % No PING is sent. Requires the new firmware with no host watchdog.
 % Run water_staircase("selftest") for offline parsing/stability checks.
@@ -7,7 +7,7 @@ if nargin < 1, port = "COM13"; end
 if strcmpi(port,"selftest")
     selftest(); outputDir = ""; return;
 end
-targets = 40:10:80;
+targets = 70;
 stableSeconds = 180;
 toleranceC = 0.2;
 slopeLimit = 0.1; % C/minute
@@ -43,7 +43,7 @@ hTarget=plot(ax,NaN,NaN,'--','LineWidth',1.4,'Color',[0.85 0.38 0.16]);
 legend(ax,[hTemp hTarget],{'Temperature','Setpoint'},'Location','best');
 axInfo=nexttile(layout); axis(axInfo,'off');
 hInfo=text(axInfo,0.02,0.92,'Connecting to FPGA...','Units','normalized', ...
-    'FontName','Consolas','FontSize',15,'VerticalAlignment','top');
+    'FontName','Consolas','FontSize',13,'VerticalAlignment','top','Interpreter','none');
 liveTime=[]; liveTemp=[]; liveTarget=[];
 for target = targets
     writeline(sp,sprintf('%.3f',target));
@@ -52,7 +52,8 @@ for target = targets
     waitReport(sp,@(s) s.E==1 && s.S=="R" && abs(s.SP-target)<0.0005,5);
     stageStart = toc(clock); lastRx = stageStart; nextSample = stageStart+1;
     previousQ = NaN; latest = []; points = zeros(0,4);
-    fprintf('Target %.1f C: waiting for 300 continuous stable seconds\n',target);
+    holdStarted = NaN; holdSeconds = 120 * (target == 50) + 720 * (target == 70);
+    fprintf('Target %.1f C: waiting for %d continuous stable seconds, then %d s hold\n',target,stableSeconds,holdSeconds);
     while true
         now = toc(clock);
         if now-stageStart>stageTimeout
@@ -82,6 +83,12 @@ for target = targets
             if ~isempty(points) && now-points(end,1)>1.5, points=zeros(0,4); end
             points=updatePoints(points,now,latest,target,toleranceC,stableSeconds);
             [stable,slope,elapsed]=isStable(points,stableSeconds,slopeLimit);
+            if stable
+                if isnan(holdStarted), holdStarted=now; end
+                holdElapsed=now-holdStarted;
+            else
+                holdStarted=NaN; holdElapsed=0;
+            end
             stamp=char(datetime('now','Format','yyyy-MM-dd HH:mm:ss.SSS'));
             fprintf(raw,'%s,%.3f,%.3f,%.3f,%.1f,%.1f,%d,%d,%s,%d,%d,%.3f\n', ...
                 stamp,now,target,latest.T,-latest.U,latest.H,latest.R, ...
@@ -94,14 +101,14 @@ for target = targets
             set(hTarget,'XData',liveTime,'YData',liveTarget);
             set(hInfo,'String',sprintf(['PORT  %s\nTARGET  %.3f °C\nLIVE  %.3f °C\n' ...
                 'ERROR  %+.3f °C\nBRIDGE  %.1f %%\nRELAY WINDOW  %.1f %%  (R=%d)\n' ...
-                'STABLE  %.0f / %d s\nSTAGE  %d / %d\nSTATE  %s  F=%d  E=%d\n' ...
+                'STABLE  %.0f / %d s\nHOLD  %.0f / %d s\nSTAGE  %d / %d\nSTATE  %s  F=%d  E=%d\n' ...
                 'LOG  %s'],char(port),target,latest.T,target-latest.T, ...
-                -latest.U,latest.H,latest.R,elapsed,stableSeconds, ...
+                -latest.U,latest.H,latest.R,elapsed,stableSeconds,holdElapsed,holdSeconds, ...
                 find(targets==target,1),numel(targets),char(latest.S), ...
                 latest.F,latest.E,outputDir));
             title(ax,sprintf('Target %.1f °C | live %.3f °C',target,latest.T));
             drawnow limitrate;
-            if stable
+            if stable && holdElapsed >= holdSeconds
                 fprintf(summary,'%.1f,%.3f,%.6f,%.6f,%.6f,%.6f,%.3f,%.3f\n', ...
                     target,elapsed,mean(points(:,2)),min(points(:,2)), ...
                     max(points(:,2)),slope,mean(points(:,3)),mean(points(:,4)));

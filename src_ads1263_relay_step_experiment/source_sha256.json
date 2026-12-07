@@ -1,10 +1,10 @@
 {
   "constraints/smart_zynq_ads1263_tec_pid.xdc": "58273a0f13fbf0dd7f9ff3f4d2513f6c34e53ea7acf0364738e536b54d10170e",
-  "matlab/water_staircase.m": "7d31ab3819297d64ace860045bb8dcab3237218e0e9e2591d8dfcfa199e1769d",
+  "matlab/water_staircase.m": "37d273c185871e356500a41b1e54131a596a0301301732b7eaec19615accdf34",
   "pc/requirements.txt": "95fdad543f34e4a191cd17219e1a73b4ab4b0b5ad9806a25c3b49e7b48ab8ca0",
   "pc/step_experiment.py": "bf69c25e8b12094d5c55c56db3b788a8d8cb4a5127ae8878eeb66a063d173d9e",
   "pc/test_step_experiment.py": "5d9f9824a6ed4e50417a5063a1b06bbabc9d8f317533f9573dc284f7453802ce",
-  "README_使用说明.md": "e1f6102ac1abfc496e17f8d57384e5a03405f45a37ab644fcb25cde05ab9cc6e",
+  "README_使用说明.md": "f96aecb9cd3256d275b20c960e447defa494cb344b1250319a4f81d109332481",
   "reports/baseline_sources.json": "05660ded3fc386635000addf224f3bd8b0e5e77290c352702fd1fd0b6dfd2ffb",
   "reports/verification_20261128.txt": "e7151d3679460473edf11908c5ff238d33852fea6a119d88fc5580fbd0157413",
   "rtl/ads1263_spi.v": "cfb85bc44f41a8a2baa876aef1a4f83fbe1493a8e1cb43ca523f3fcc6362d555",
@@ -13,14 +13,16 @@
   "rtl/pc_temperature_command.v": "04354f9b194d0782788281e742875a4edd2e54d158e9813beadd223ad948ab7e",
   "rtl/pt1000_ao_temperature.v": "1459d1da37bdeed25eff5b8fce6e73828eaba98bd3de85e2559a4e86242d2a4b",
   "rtl/smart_zynq_ads1263_tec_pid.v": "cf322ba928d4ee759b0b2388c58652c55e24eae6751198fc6832f594235afe1e",
-  "rtl/tec_pid_core.v": "4d23e7a6bd602649264970a0dddb81d679edbbaf0a648e527a5cc0a1586cae91",
-  "rtl/tec_temperature_control.v": "0654f280e7eef64b6334be6619d7329b02500a547593dd05068f03c6dd13e444",
+  "rtl/tec_pid_core.v": "0ad8f88874582ae0b0b622c55f26530e2a18367aab7980e0ef6b1fd2e65f1b9d",
+  "rtl/tec_temperature_control.v": "2ee84e3c38bfe353ba2a98f3b925333303ecbc384d745041cd57df60b049da8e",
   "scripts/build.tcl": "02a9727d0288c6bc90bd628cbc85e7a8db19c23dc6c95222ebeaf18c390f771f",
   "scripts/create_project.tcl": "b6232827251fb91f6ad1da56052b7b67e9ed0ae0e0ab4d9526b2154234dfc89a",
   "scripts/run_sim.ps1": "4b1135f584e2b11bbd9fb3995687a5ad12d444f5d25541b495f883155b3404a9",
   "sim/tb_adc_filter.v": "a501163b029e722f2e15030c2402eeb3cc6f4074f0860d175315faf255d11080",
   "sim/tb_heat_modes.v": "82d1612887c785bee4221f4bd20a7ac9b4254b2e8b8b91d1aa3e9d0fb59d19f7",
-  "sim/tb_kp_switch.v": "3ede5437c9aa8387938bb6e66a22bb753ff8bcfc4d14b76b3c314d1f865b5b77",
+  "sim/tb_kp_switch.v": "a9f2a73a32f3f33325d1a63bcac6b4c31a6988e9d7ee5c088d3f70a7f1916cc3",
+  "sim/tb_profile_pwm.v": "fc4ee54f4439f8eb5040eb3d87733cb958c4ba5ceae4bac79727a5b87f6ebc6c",
   "sim/tb_relay_system.v": "586bae57a0bcb451060d2fa0263b15ff5a25c43cc3a11f6642e0113491867817",
-  "sim/tb_relay_window.v": "59f97d1c03ecdc180cebc606135beedd3c5c8760615df3783610ac4389ce81ce"
+  "sim/tb_relay_window.v": "59f97d1c03ecdc180cebc606135beedd3c5c8760615df3783610ac4389ce81ce",
+  "CONFIG_20261208.md": "e0bdccac9c9d5487ed1c1f9159f2a2d906308b1c91fb538f672cbed82e9e3a8d"
 }

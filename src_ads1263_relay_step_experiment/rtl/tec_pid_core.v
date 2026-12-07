@@ -41,7 +41,12 @@ module tec_pid_fixed #(
     // Fixed Ts supplied by top; last valid measurement is held between ADC frames.
     // Gains retain their old per-0.1C units: scale the entire accumulator by
     // 100, including its clamp, then divide by 25600 to get duty permille.
-    localparam signed [63:0] LIMIT_Q8=LIMIT_PERMILLE*64'sd25600;
+    // Nearest reference target: <55 C legacy, 55..<65 C middle, >=65 C tuned.
+    // Exact midpoint ties select the higher reference target.
+    wire middle_profile = target_mdeg>=32'd55000 && target_mdeg<32'd65000;
+    wire tuned_profile = target_mdeg>=32'd65000;
+    wire signed [15:0] active_limit_permille = target_mdeg>=32'd55000 && LIMIT_PERMILLE>700 ? 16'sd700 : LIMIT_PERMILLE;
+    wire signed [63:0] LIMIT_Q8 = $signed(active_limit_permille)*64'sd25600;
     reg [3:0] state;
     reg signed [31:0] error_mdeg, delta_mdeg;
     reg signed [31:0] previous_temp_mdeg;
@@ -72,16 +77,22 @@ module tec_pid_fixed #(
                 previous_temp_mdeg<=temperature_mdeg; previous_valid<=1; state<=1;
             end
             1: begin
-                p_term<=error_mdeg*$signed((target_mdeg>=32'd51000) ? KP_HIGH_Q8 : KP_Q8);
-                i_step<=error_mdeg*$signed(KI_Q8);
+                // Low/high reference P=100000; middle (60 C) reference P=400000.
+                p_term<=error_mdeg*$signed(middle_profile ? KP_HIGH_Q8 : KP_Q8);
+                i_step<=error_mdeg*$signed(tuned_profile ? 32'sd512 : KI_Q8);
                 d_term<=delta_mdeg*$signed(KD_Q8); state<=2;
             end
             2: begin
-                candidate_i <= error_mdeg>0 ? integral_q8 : integral_q8+i_step;
+                // Tuned profile can unwind stored heat above target;
+                // legacy profile keeps its original above-target I freeze.
+                candidate_i <= (!tuned_profile && error_mdeg>0) ?
+                    integral_q8 : integral_q8+i_step;
                 state<=3;
             end
             3: begin
-                if (candidate_i>LIMIT_Q8) candidate_i<=LIMIT_Q8;
+                // Heating-only integral must stay in [-limit,0] at high targets.
+                if (tuned_profile && candidate_i>0) candidate_i<=0;
+                else if (candidate_i>LIMIT_Q8) candidate_i<=LIMIT_Q8;
                 else if (candidate_i< -LIMIT_Q8) candidate_i<= -LIMIT_Q8;
                 state<=4;
             end
@@ -102,8 +113,8 @@ module tec_pid_fixed #(
                 state<=7;
             end
             7: begin
-                if(result_q8>LIMIT_Q8) begin command_permille<=LIMIT_PERMILLE; state<=0; end
-                else if(result_q8< -LIMIT_Q8) begin command_permille<= -LIMIT_PERMILLE; state<=0; end
+                if(result_q8>LIMIT_Q8) begin command_permille<=active_limit_permille; state<=0; end
+                else if(result_q8< -LIMIT_Q8) begin command_permille<= -active_limit_permille; state<=0; end
                 else begin
                     result_negative<=result_q8[63]; duty_numerator<=result_magnitude;
                     div_start<=1; state<=8;

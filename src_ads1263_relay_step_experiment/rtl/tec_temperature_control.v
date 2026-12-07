@@ -128,8 +128,11 @@ module tec_temperature_control #(
     wire actuator_enable = control_enable && !target_changed;
     // Guard combinationally against stale FULL mode on a newly warm sample.
     wire full_power = actuator_enable && heat_mode==FULL && deficit_mdeg>1000;
-    // Output ceiling only: PID gains, integral and calculation limit stay unchanged.
-    localparam integer OUTPUT_LIMIT_PERMILLE = MAX_DUTY_PERMILLE<500 ? MAX_DUTY_PERMILLE : 500;
+    // Select by target (not measured temperature); 55 C is the nearest-profile boundary.
+    localparam integer BRIDGE_HW_LIMIT_PERMILLE = MAX_DUTY_PERMILLE<700 ? MAX_DUTY_PERMILLE : 700;
+    wire [15:0] bridge_limit_permille = target_mdeg>=32'd55000 ? BRIDGE_HW_LIMIT_PERMILLE :
+        (MAX_DUTY_PERMILLE<500 ? MAX_DUTY_PERMILLE : 500);
+    localparam integer RELAY_LIMIT_PERMILLE = MAX_DUTY_PERMILLE<500 ? MAX_DUTY_PERMILLE : 500;
     wire relay_pid_enable = full_power;
     wire signed [15:0] pid_command, bridge_applied, applied_command;
     tec_pid_fixed #(.KP_Q8(KP_Q8),.KP_HIGH_Q8(KP_HIGH_Q8),.KI_Q8(KI_Q8),
@@ -140,17 +143,17 @@ module tec_temperature_control #(
         .temperature_mdeg(temperature_mdeg),.command_permille(pid_command));
     // Heating only: positive (cooling) PID output is clamped to zero.
     wire signed [15:0] heating_command = pid_command < 0 ? pid_command : 16'sd0;
-    wire signed [15:0] bridge_command = full_power ? -OUTPUT_LIMIT_PERMILLE :
-        (heating_command < -OUTPUT_LIMIT_PERMILLE ? -OUTPUT_LIMIT_PERMILLE : heating_command);
-    wire [15:0] heating_demand = OUTPUT_LIMIT_PERMILLE;
+    wire signed [15:0] bridge_command = full_power ? -$signed(bridge_limit_permille) :
+        (heating_command < -$signed(bridge_limit_permille) ? -$signed(bridge_limit_permille) : heating_command);
+    wire [15:0] heating_demand = RELAY_LIMIT_PERMILLE;
     wire [15:0] window_duty, relay_duty;
     wire window_on, bridge_r_pwm, bridge_l_pwm, bridge_r_en, bridge_l_en;
     heater_relay_window #(.WINDOW_MS(RELAY_WINDOW_MS),
-        .MIN_PULSE_MS(RELAY_MIN_PULSE_MS),.LIMIT_PERMILLE(OUTPUT_LIMIT_PERMILLE)) u_relay (
+        .MIN_PULSE_MS(RELAY_MIN_PULSE_MS),.LIMIT_PERMILLE(RELAY_LIMIT_PERMILLE)) u_relay (
         .clk(clk),.reset_n(reset_n),.enable(relay_pid_enable),.ms_tick(ms_tick),
         .requested_permille(heating_demand),.relay_on(window_on),.active_permille(window_duty));
     tec_bridge_pwm #(.CLK_HZ(CLK_HZ),.PWM_HZ(PWM_HZ),
-        .LIMIT_PERMILLE(OUTPUT_LIMIT_PERMILLE),.SLEW_PER_PERIOD(SLEW_PER_PWM),
+        .LIMIT_PERMILLE(BRIDGE_HW_LIMIT_PERMILLE),.SLEW_PER_PERIOD(SLEW_PER_PWM),
         .REVERSE_OFF_MS(REVERSE_OFF_MS)) u_bridge (
         .clk(clk),.reset_n(reset_n),.enable(actuator_enable),
         .command_permille(bridge_command),.applied_permille(bridge_applied),
