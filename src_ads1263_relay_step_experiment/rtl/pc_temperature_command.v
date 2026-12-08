@@ -11,7 +11,9 @@ module pc_temperature_command #(
     input wire clk, reset_n, rx,
     output reg [31:0] target_mdeg,
     output reg target_valid,
-    output reg run_valid, stop_valid, heartbeat_valid, reset_valid
+    output reg run_valid, stop_valid, heartbeat_valid, reset_valid,
+    output reg signed [31:0] cal_delta_mdeg,
+    output reg cal_valid
 );
     wire [7:0] rx_data;
     wire rx_valid, rx_error;
@@ -23,7 +25,8 @@ module pc_temperature_command #(
     reg [39:0] command_word;
     reg [2:0] word_length;
     reg word_error;
-    reg active, bad, negative, digit_seen, point_seen, trailing;
+    reg active, bad, negative, sign_seen, digit_seen, point_seen, trailing;
+    reg [1:0] du_state; // 0: none, 1: saw 'd'/'D', 2: saw 'u'/'U'
     reg [16:0] whole; // Saturates at 10000, prevents arbitrary input overflow.
     reg [9:0] fraction;
     reg [1:0] fraction_digits;
@@ -36,8 +39,8 @@ module pc_temperature_command #(
     wire [31:0] magnitude=whole*32'd1000+scaled_fraction;
     task clear_token;
         begin
-            active<=0; bad<=0; negative<=0; digit_seen<=0; point_seen<=0;
-            trailing<=0; whole<=0; fraction<=0; fraction_digits<=0; idle_count<=0;
+            active<=0; bad<=0; negative<=0; sign_seen<=0; digit_seen<=0; point_seen<=0;
+            trailing<=0; du_state<=0; whole<=0; fraction<=0; fraction_digits<=0; idle_count<=0;
             command_word<=0; word_length<=0; word_error<=0;
         end
     endtask
@@ -52,8 +55,18 @@ module pc_temperature_command #(
                 heartbeat_valid <= 1;
             end else if (active && !word_error && word_length == 5 && command_word == 40'h5245534554) begin
                 reset_valid <= 1;
-            end else if(active && digit_seen && !bad) begin
-                if(negative || magnitude<10000) target_mdeg<=10000;
+            end else if(active && sign_seen && digit_seen && !bad && (du_state == 2'd0 || du_state == 2'd2)) begin
+                // Explicit leading '+' or '-' adjusts intercept b relative to its current value.
+                if(negative) begin
+                    if(magnitude>50000) cal_delta_mdeg<=-32'sd50000;
+                    else cal_delta_mdeg<=-$signed(magnitude);
+                end else begin
+                    if(magnitude>50000) cal_delta_mdeg<=32'sd50000;
+                    else cal_delta_mdeg<=$signed(magnitude);
+                end
+                cal_valid<=1;
+            end else if(active && !sign_seen && digit_seen && !bad && du_state == 2'd0) begin
+                if(magnitude<10000) target_mdeg<=10000;
                 else if(magnitude>80000) target_mdeg<=80000;
                 else target_mdeg<=magnitude;
                 target_valid<=1;
@@ -67,8 +80,10 @@ module pc_temperature_command #(
             target_mdeg<=(DEFAULT_TARGET_MDEG<10000)?10000:
                 ((DEFAULT_TARGET_MDEG>80000)?80000:DEFAULT_TARGET_MDEG);
             target_valid<=0; run_valid<=0; stop_valid<=0; heartbeat_valid<=0; reset_valid<=0;
+            cal_delta_mdeg<=0; cal_valid<=0;
         end else begin
             target_valid<=0; run_valid<=0; stop_valid<=0; heartbeat_valid<=0; reset_valid<=0;
+            cal_valid<=0;
             if(rx_error) begin
                 // Keep a poisoned token until a delimiter/idle; never accept
                 // a suffix after a damaged UART byte as a new setpoint.
@@ -83,18 +98,28 @@ module pc_temperature_command #(
                     if(trailing) begin bad<=1; word_error<=1; end
                     if(word_length < 6) word_length <= word_length + 1;
                     if(word_length < 5) command_word <= {command_word[31:0], rx_data};
-                    if(is_digit) begin
-                        digit_seen<=1;
-                        if(point_seen) begin
-                            if(fraction_digits<3) begin
-                                fraction<=fraction*10+(rx_data-8'd48);
-                                fraction_digits<=fraction_digits+1'b1;
-                            end else bad<=1;
-                        end else if(whole<10000) whole<=whole*10+(rx_data-8'd48);
-                    end else if(rx_data=="." && !point_seen) point_seen<=1;
-                    else if((rx_data=="-" || rx_data=="+") && !active)
-                        negative<=(rx_data=="-");
-                    else bad<=1;
+                    if(du_state == 2'd0) begin
+                        if(is_digit) begin
+                            digit_seen<=1;
+                            if(point_seen) begin
+                                if(fraction_digits<3) begin
+                                    fraction<=fraction*10+(rx_data-8'd48);
+                                    fraction_digits<=fraction_digits+1'b1;
+                                end else bad<=1;
+                            end else if(whole<10000) whole<=whole*10+(rx_data-8'd48);
+                        end else if(rx_data=="." && !point_seen) point_seen<=1;
+                        else if((rx_data=="-" || rx_data=="+") && !active) begin
+                            negative<=(rx_data=="-");
+                            sign_seen<=1;
+                        end else if((rx_data=="d" || rx_data=="D") && sign_seen && digit_seen && !bad)
+                            du_state<=2'd1;
+                        else bad<=1;
+                    end else if(du_state == 2'd1) begin
+                        if(rx_data=="u" || rx_data=="U") du_state<=2'd2;
+                        else begin bad<=1; du_state<=2'd0; end
+                    end else begin
+                        bad<=1;
+                    end
                 end
             end else if(active) begin
                 if(idle_count>=IDLE_CYCLES-1) commit_token;

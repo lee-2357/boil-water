@@ -30,23 +30,32 @@ endmodule
 
 module tec_pid_fixed #(
     parameter integer KP_Q8=2560, KP_HIGH_Q8=400000, KI_Q8=13, KD_Q8=512,
-    LIMIT_PERMILLE=800
+    LIMIT_PERMILLE=800, CONTROL_MS=500
 ) (
     input wire clk, reset_n, enable, tick,
     input wire signed [31:0] temperature_mdeg,
     input wire [31:0] target_mdeg,
     output reg signed [15:0] command_permille
 );
-    // Positive error -> cooling. Derivative on measurement avoids setpoint kick.
+    // Positive error -> over target (stop heating). Derivative on measurement avoids setpoint kick.
     // Fixed Ts supplied by top; last valid measurement is held between ADC frames.
-    // Gains retain their old per-0.1C units: scale the entire accumulator by
-    // 100, including its clamp, then divide by 25600 to get duty permille.
-    // Nearest reference target: <55 C legacy, 55..<65 C middle, >=65 C tuned.
-    // Exact midpoint ties select the higher reference target.
-    wire middle_profile = target_mdeg>=32'd55000 && target_mdeg<32'd65000;
-    wire tuned_profile = target_mdeg>=32'd65000;
-    wire signed [15:0] active_limit_permille = target_mdeg>=32'd55000 && LIMIT_PERMILLE>700 ? 16'sd700 : LIMIT_PERMILLE;
+    // Target segments: <51 C (cap 50%, init I 0%, KI=13),
+    //                  51..<66 C (cap 70%, init I 40%, KI=13),
+    //                  >=66 C (cap 100%, init I 70%, KI=512).
+    // All segments use KP_Q8 (100000) and decay I toward 0 at 0.5%/s when temp > target.
+    localparam signed [15:0] MAX_LIMIT_S16 = LIMIT_PERMILLE;
+    wire mid_profile = target_mdeg>=32'd51000 && target_mdeg<32'd66000;
+    wire high_profile = target_mdeg>=32'd66000;
+    wire signed [15:0] seg_limit_permille = high_profile ? 16'sd1000 : (mid_profile ? 16'sd700 : 16'sd500);
+    wire signed [15:0] active_limit_permille = (MAX_LIMIT_S16 < seg_limit_permille) ?
+        MAX_LIMIT_S16 : seg_limit_permille;
+    wire signed [15:0] raw_init_permille = high_profile ? 16'sd700 : (mid_profile ? 16'sd400 : 16'sd0);
+    wire signed [15:0] init_permille = (raw_init_permille > active_limit_permille) ?
+        active_limit_permille : raw_init_permille;
     wire signed [63:0] LIMIT_Q8 = $signed(active_limit_permille)*64'sd25600;
+    wire signed [63:0] INIT_I_Q8 = -$signed(init_permille)*64'sd25600;
+    // 0.5%/s = 5 permille/s = (5 * 25600 * CONTROL_MS / 1000) Q8 per tick = 128 * CONTROL_MS.
+    localparam signed [63:0] DECAY_STEP_Q8 = 64'sd128 * CONTROL_MS;
     reg [3:0] state;
     reg signed [31:0] error_mdeg, delta_mdeg;
     reg signed [31:0] previous_temp_mdeg;
@@ -63,8 +72,10 @@ module tec_pid_fixed #(
         .done(duty_done),.quotient(duty_quotient));
     always @(posedge clk) begin
         if (!reset_n || !enable) begin
-            state<=0; command_permille<=0; error_mdeg<=0; delta_mdeg<=0;
-            previous_temp_mdeg<=0; previous_valid<=0; integral_q8<=0;
+            state<=0; error_mdeg<=0; delta_mdeg<=0;
+            previous_temp_mdeg<=0; previous_valid<=0;
+            integral_q8<=INIT_I_Q8;
+            command_permille<=!reset_n ? 16'sd0 : -init_permille;
             p_term<=0; i_step<=0; d_term<=0;
             candidate_i<=0; candidate_sum<=0; chosen_i<=0; result_q8<=0;
             div_start<=0; result_negative<=0; duty_numerator<=0;
@@ -77,23 +88,23 @@ module tec_pid_fixed #(
                 previous_temp_mdeg<=temperature_mdeg; previous_valid<=1; state<=1;
             end
             1: begin
-                // Low/high reference P=100000; middle (60 C) reference P=400000.
-                p_term<=error_mdeg*$signed(middle_profile ? KP_HIGH_Q8 : KP_Q8);
-                i_step<=error_mdeg*$signed(tuned_profile ? 32'sd512 : KI_Q8);
+                // All segments use KP_Q8=100000; <51 C uses KI=256, 51..<66 C uses KI_Q8=13, >=66 C uses KI=512.
+                p_term<=error_mdeg*$signed(KP_Q8);
+                i_step<=error_mdeg*$signed(high_profile ? 32'sd512 : (mid_profile ? KI_Q8 : 32'sd256));
                 d_term<=delta_mdeg*$signed(KD_Q8); state<=2;
             end
             2: begin
-                // Tuned profile can unwind stored heat above target;
-                // legacy profile keeps its original above-target I freeze.
-                candidate_i <= (!tuned_profile && error_mdeg>0) ?
-                    integral_q8 : integral_q8+i_step;
+                // When temp > target, decay heating integral toward 0 at 0.5%/s across all segments.
+                if (error_mdeg > 0)
+                    candidate_i <= (integral_q8 + DECAY_STEP_Q8 > 0) ? 64'sd0 : (integral_q8 + DECAY_STEP_Q8);
+                else
+                    candidate_i <= integral_q8 + i_step;
                 state<=3;
             end
             3: begin
-                // Heating-only integral must stay in [-limit,0] at high targets.
-                if (tuned_profile && candidate_i>0) candidate_i<=0;
-                else if (candidate_i>LIMIT_Q8) candidate_i<=LIMIT_Q8;
-                else if (candidate_i< -LIMIT_Q8) candidate_i<= -LIMIT_Q8;
+                // Heating-only integral stays in [-LIMIT_Q8, 0].
+                if (candidate_i > 0) candidate_i<=0;
+                else if (candidate_i < -LIMIT_Q8) candidate_i<= -LIMIT_Q8;
                 state<=4;
             end
             4: begin
@@ -101,9 +112,10 @@ module tec_pid_fixed #(
                 state<=5;
             end
             5: begin
-                // Conditional integration: do not wind up further into saturation.
-                if ((candidate_sum>LIMIT_Q8 && error_mdeg>0) ||
-                    (candidate_sum< -LIMIT_Q8 && error_mdeg<0)) chosen_i<=integral_q8;
+                // Conditional integration: always allow over-target decay;
+                // freeze further negative windup when already saturated at -LIMIT_Q8.
+                if (error_mdeg > 0) chosen_i<=candidate_i;
+                else if (candidate_sum< -LIMIT_Q8 && error_mdeg<0) chosen_i<=integral_q8;
                 else chosen_i<=candidate_i;
                 state<=6;
             end
@@ -113,7 +125,8 @@ module tec_pid_fixed #(
                 state<=7;
             end
             7: begin
-                if(result_q8>LIMIT_Q8) begin command_permille<=active_limit_permille; state<=0; end
+                if(error_mdeg>0) begin command_permille<=16'sd0; state<=0; end
+                else if(result_q8>=0) begin command_permille<=16'sd0; state<=0; end
                 else if(result_q8< -LIMIT_Q8) begin command_permille<= -active_limit_permille; state<=0; end
                 else begin
                     result_negative<=result_q8[63]; duty_numerator<=result_magnitude;

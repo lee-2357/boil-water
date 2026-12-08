@@ -20,7 +20,9 @@ module tec_temperature_control #(
     output reg fault_latched,
     output reg [3:0] fault_code,
     input wire adc_event,
-    input wire [7:0] adc_error_code
+    input wire [7:0] adc_error_code,
+    input wire cal_valid,
+    input wire signed [31:0] cal_delta_mdeg
 );
     localparam integer MS_DIV=CLK_HZ/1000;
     reg [31:0] ms_divider;
@@ -86,8 +88,11 @@ module tec_temperature_control #(
         end else begin
             if(ms_tick && age_ms<SENSOR_TIMEOUT_MS) age_ms<=age_ms+1'b1;
             if(sample_accepted) begin
-                temperature_mdeg<=sample_temperature_mdeg; age_ms<=0; have_sample<=1;
+                temperature_mdeg<=cal_valid ? (sample_temperature_mdeg+cal_delta_mdeg) : sample_temperature_mdeg;
+                age_ms<=0; have_sample<=1;
                 if(good_frames<GOOD_FRAMES_REQUIRED) good_frames<=good_frames+1'b1;
+            end else if(cal_valid && link_alive && !fault_latched) begin
+                temperature_mdeg<=temperature_mdeg+cal_delta_mdeg;
             end
             if(!fault_latched) begin
                 if(adc_trip) begin
@@ -126,23 +131,28 @@ module tec_temperature_control #(
         else if (deficit_mdeg >= 300 || heat_mode==FULL) heat_mode<=DUAL_PID;
     end
     wire actuator_enable = control_enable && !target_changed;
+    // Switch from full-power (relay+bridge) to PID at 1.0 C deficit (<51 C) or 0.5 C deficit (>=51 C).
+    wire signed [32:0] full_power_threshold_mdeg = target_mdeg < 32'd51000 ? 33'sd1000 : 33'sd500;
     // Guard combinationally against stale FULL mode on a newly warm sample.
-    wire full_power = actuator_enable && heat_mode==FULL && deficit_mdeg>1000;
-    // Select by target (not measured temperature); 55 C is the nearest-profile boundary.
-    localparam integer BRIDGE_HW_LIMIT_PERMILLE = MAX_DUTY_PERMILLE<700 ? MAX_DUTY_PERMILLE : 700;
-    wire [15:0] bridge_limit_permille = target_mdeg>=32'd55000 ? BRIDGE_HW_LIMIT_PERMILLE :
-        (MAX_DUTY_PERMILLE<500 ? MAX_DUTY_PERMILLE : 500);
+    wire full_power = actuator_enable && heat_mode==FULL && deficit_mdeg>full_power_threshold_mdeg;
+    // Select by target (not measured temperature): <51 C 50%, 51..<66 C 70%, >=66 C 100%.
+    localparam integer BRIDGE_HW_LIMIT_PERMILLE = MAX_DUTY_PERMILLE<1000 ? MAX_DUTY_PERMILLE : 1000;
+    localparam integer BRIDGE_MID_LIMIT_PERMILLE = MAX_DUTY_PERMILLE<700 ? MAX_DUTY_PERMILLE : 700;
+    localparam integer BRIDGE_LOW_LIMIT_PERMILLE = MAX_DUTY_PERMILLE<500 ? MAX_DUTY_PERMILLE : 500;
+    wire [15:0] bridge_limit_permille = target_mdeg>=32'd66000 ? BRIDGE_HW_LIMIT_PERMILLE :
+        (target_mdeg>=32'd51000 ? BRIDGE_MID_LIMIT_PERMILLE : BRIDGE_LOW_LIMIT_PERMILLE);
     localparam integer RELAY_LIMIT_PERMILLE = MAX_DUTY_PERMILLE<500 ? MAX_DUTY_PERMILLE : 500;
     wire relay_pid_enable = full_power;
     wire signed [15:0] pid_command, bridge_applied, applied_command;
     tec_pid_fixed #(.KP_Q8(KP_Q8),.KP_HIGH_Q8(KP_HIGH_Q8),.KI_Q8(KI_Q8),
-        .KD_Q8(KD_Q8),.LIMIT_PERMILLE(MAX_DUTY_PERMILLE)) u_pid (
+        .KD_Q8(KD_Q8),.LIMIT_PERMILLE(MAX_DUTY_PERMILLE),.CONTROL_MS(CONTROL_MS)) u_pid (
         .clk(clk),.reset_n(reset_n && !target_changed),
         .enable(actuator_enable && !full_power),.tick(control_tick),
         .target_mdeg(target_mdeg),
         .temperature_mdeg(temperature_mdeg),.command_permille(pid_command));
-    // Heating only: positive (cooling) PID output is clamped to zero.
-    wire signed [15:0] heating_command = pid_command < 0 ? pid_command : 16'sd0;
+    // Heating only: stop heating immediately when measured temp > target temp or PID >= 0.
+    wire over_target = (deficit_mdeg < 0);
+    wire signed [15:0] heating_command = (!over_target && pid_command < 0) ? pid_command : 16'sd0;
     wire signed [15:0] bridge_command = full_power ? -$signed(bridge_limit_permille) :
         (heating_command < -$signed(bridge_limit_permille) ? -$signed(bridge_limit_permille) : heating_command);
     wire [15:0] heating_demand = RELAY_LIMIT_PERMILLE;

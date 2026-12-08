@@ -8,11 +8,16 @@ module pt1000_ao_temperature #(
     parameter integer BASELINE_UV=2500000,
     parameter integer R_SCALE_NUM=40000,
     parameter integer R_SCALE_DEN=42933,
-    parameter integer OFFSET_MDEG=0
+    parameter integer OFFSET_MDEG=0,
+    parameter integer REG_SLOPE_NUM=9526,
+    parameter integer REG_SLOPE_DEN=10000,
+    parameter integer REG_INTERCEPT_MDEG=-633
 ) (
     input wire clk, reset_n, sample_valid,
     input wire signed [31:0] voltage_uv,
     input wire [31:0] avdd_uv,
+    input wire cal_valid,
+    input wire signed [31:0] cal_delta_mdeg,
     output wire busy,
     output reg result_valid, result_good,
     output reg signed [31:0] temperature_mdeg,
@@ -20,21 +25,26 @@ module pt1000_ao_temperature #(
 );
     localparam IDLE=0, R_MUL=1, R_START=2, R_WAIT=3, SQUARE=4,
         QUAD_MUL=5, QUAD_START=6, QUAD_WAIT=7, LINEAR_MUL=8,
-        LINEAR_START=9, LINEAR_WAIT=10, SUM=11, TEMP_START=12, TEMP_WAIT=13;
-    reg [3:0] state;
+        LINEAR_START=9, LINEAR_WAIT=10, SUM=11, TEMP_START=12, TEMP_WAIT=13,
+        REG_MUL=14, REG_START=15, REG_WAIT=16;
+    reg [4:0] state;
     localparam [63:0] SCALE_NUM_U64=R_SCALE_NUM;
+    localparam [63:0] REG_SLOPE_NUM_U64=REG_SLOPE_NUM;
     reg [31:0] delta_uv;
     reg [21:0] r_mohm;
     reg upper_segment;
     reg [43:0] r_squared;
     reg [63:0] product;
     reg signed [31:0] quadratic_udeg, linear_udeg, total_udeg;
-    reg temp_negative;
+    reg signed [31:0] pre_reg_mdeg, scaled_temp_mdeg, intercept_mdeg;
+    reg temp_negative, reg_negative, scaled_valid;
     wire [31:0] temp_magnitude=total_udeg[31] ? (32'd0-total_udeg) : total_udeg;
+    wire [31:0] pre_reg_magnitude=pre_reg_mdeg[31] ? (32'd0-pre_reg_mdeg) : pre_reg_mdeg;
     reg div_start;
     reg [63:0] numerator, denominator;
     wire div_busy, div_done;
     wire [63:0] quotient;
+    wire signed [31:0] reg_scaled_val=reg_negative ? -$signed(quotient[31:0]) : $signed(quotient[31:0]);
     assign busy=(state!=IDLE);
     ao_unsigned_div64 u_div(.clk(clk),.reset_n(reset_n),.start(div_start),
         .numerator(numerator),.denominator(denominator),
@@ -46,9 +56,14 @@ module pt1000_ao_temperature #(
             resistance_mohm<=0; delta_uv<=0; r_mohm<=0; upper_segment<=0;
             r_squared<=0; product<=0; quadratic_udeg<=0; linear_udeg<=0;
             total_udeg<=0; temp_negative<=0;
+            pre_reg_mdeg<=0; scaled_temp_mdeg<=0; reg_negative<=0; scaled_valid<=0;
+            intercept_mdeg<=REG_INTERCEPT_MDEG;
             div_start<=0; numerator<=0; denominator<=1;
         end else begin
             result_valid<=0; div_start<=0;
+            if (cal_valid) begin
+                intercept_mdeg<=intercept_mdeg+cal_delta_mdeg;
+            end
             case(state)
                 IDLE: if(sample_valid) begin
                     result_good<=0;
@@ -103,9 +118,28 @@ module pt1000_ao_temperature #(
                     denominator<=1000; div_start<=1; state<=TEMP_WAIT;
                 end
                 TEMP_WAIT: if(div_done) begin
-                    // Apply one fixed offset to valid measurements before both
-                    // the PID/window checks and the serial temperature report.
-                    temperature_mdeg<=(temp_negative ? -$signed(quotient[31:0]) : $signed(quotient[31:0]))+OFFSET_MDEG;
+                    // Apply one-point baseline offset, then linear regression y = a*x + b.
+                    pre_reg_mdeg<=(temp_negative ? -$signed(quotient[31:0]) : $signed(quotient[31:0]))+OFFSET_MDEG;
+                    state<=REG_MUL;
+                end
+                REG_MUL: begin
+                    reg_negative<=pre_reg_mdeg[31];
+                    product<=pre_reg_magnitude*REG_SLOPE_NUM_U64;
+                    state<=REG_START;
+                end
+                REG_START: begin
+                    numerator<=product+(REG_SLOPE_DEN/2);
+                    denominator<=REG_SLOPE_DEN;
+                    div_start<=1; state<=REG_WAIT;
+                end
+                REG_WAIT: if(div_done) begin
+                    scaled_temp_mdeg<=reg_scaled_val;
+                    scaled_valid<=1'b1;
+                    if (cal_valid) begin
+                        temperature_mdeg<=reg_scaled_val+intercept_mdeg+cal_delta_mdeg;
+                    end else begin
+                        temperature_mdeg<=reg_scaled_val+intercept_mdeg;
+                    end
                     result_valid<=1; result_good<=1; state<=IDLE;
                 end
                 default: begin result_valid<=1; result_good<=0; state<=IDLE; end

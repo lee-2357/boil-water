@@ -3,15 +3,17 @@
 // Smart ZYNQ SL V1.3B: LZ_TD210 PT1000 AO -> ADS1263 ADC1 5 SPS -> PID -> TEC.
 // RPWM=cooling, LPWM=heating, matching the original water-controller project.
 module smart_zynq_ads1263_tec_pid #(
-    parameter integer CLK_HZ=50000000, BAUD=115200, PWM_HZ=1000,
+    parameter integer CLK_HZ=50000000, BAUD=115200, PWM_HZ=100,
     TARGET_TEMP_MDEG=40000, CONTROL_MS=500,
-    KP_Q8=100000, KP_HIGH_Q8=400000, KI_Q8=13, KD_Q8=512,
+    KP_Q8=100000, KP_HIGH_Q8=100000, KI_Q8=13, KD_Q8=512,
     MAX_DUTY_PERMILLE=1000, SLEW_PER_PWM=2, REVERSE_OFF_MS=20,
     MIN_TEMP_MDEG=-20000, MAX_TEMP_MDEG=85000, SENSOR_TIMEOUT_MS=2000,
     GOOD_FRAMES_REQUIRED=3, REPORT_MS=500, POR_CYCLES=65536,
     AO_BASELINE_UV=2500000, AO_R_SCALE_NUM=40000, AO_R_SCALE_DEN=42933,
     // One-point room calibration: 20.600 C reference - 18.603 C reading.
     TEMP_OFFSET_MDEG=1997,
+    // Linear regression y = 0.9526 * x - 0.6330; intercept b is adjusted via "+/-<val>".
+    REG_SLOPE_NUM=9526, REG_SLOPE_DEN=10000, REG_INTERCEPT_MDEG=-633,
     RELAY_WINDOW_MS=20000, RELAY_MIN_PULSE_MS=1000, HOST_TIMEOUT_MS=3000
 ) (
     input wire clk_50, rst_n, adc_miso, adc_drdy_n, pc_uart_rx,
@@ -50,17 +52,24 @@ module smart_zynq_ads1263_tec_pid #(
     wire signed [31:0] temperature_mdeg;
     wire [31:0] target_mdeg;
     wire target_valid, run_valid, stop_valid, heartbeat_valid;
+    wire signed [31:0] cal_delta_mdeg;
+    wire cal_valid;
     pc_temperature_command #(.CLK_HZ(CLK_HZ),.BAUD(BAUD),
         .DEFAULT_TARGET_MDEG(TARGET_TEMP_MDEG)) u_command (
         .clk(clk_50),.reset_n(reset_ok),.rx(pc_uart_rx),
         .target_mdeg(target_mdeg),.target_valid(target_valid),
-        .run_valid(run_valid),.stop_valid(stop_valid),.heartbeat_valid(heartbeat_valid),.reset_valid(reset_valid));
+        .run_valid(run_valid),.stop_valid(stop_valid),.heartbeat_valid(heartbeat_valid),.reset_valid(reset_valid),
+        .cal_delta_mdeg(cal_delta_mdeg),.cal_valid(cal_valid));
     wire [31:0] resistance_mohm;
     pt1000_ao_temperature #(.BASELINE_UV(AO_BASELINE_UV),
         .R_SCALE_NUM(AO_R_SCALE_NUM),.R_SCALE_DEN(AO_R_SCALE_DEN),
-        .OFFSET_MDEG(TEMP_OFFSET_MDEG)) u_temperature (
+        .OFFSET_MDEG(TEMP_OFFSET_MDEG),
+        .REG_SLOPE_NUM(REG_SLOPE_NUM),.REG_SLOPE_DEN(REG_SLOPE_DEN),
+        .REG_INTERCEPT_MDEG(REG_INTERCEPT_MDEG)) u_temperature (
         .clk(clk_50),.reset_n(reset_ok),.sample_valid(adc_event && adc_quality),
-        .voltage_uv(voltage_uv),.avdd_uv(avdd_uv),.busy(converter_busy),
+        .voltage_uv(voltage_uv),.avdd_uv(avdd_uv),
+        .cal_valid(cal_valid),.cal_delta_mdeg(cal_delta_mdeg),
+        .busy(converter_busy),
         .result_valid(temperature_event),.result_good(temperature_good),
         .temperature_mdeg(temperature_mdeg),.resistance_mohm(resistance_mohm));
     wire control_enable, fault_latched;
@@ -78,6 +87,7 @@ module smart_zynq_ads1263_tec_pid #(
         .target_mdeg(target_mdeg),.target_changed(target_valid),
         .run_valid(run_valid),.stop_valid(stop_valid),.heartbeat_valid(heartbeat_valid),
         .adc_ready(adc_ready),.adc_fault(adc_event && !adc_quality),.adc_event(adc_event),.adc_error_code(adc_error_code),
+        .cal_valid(cal_valid),.cal_delta_mdeg(cal_delta_mdeg),
         .pc_uart_tx(pc_uart_tx),.r_pwm(r_pwm),.l_pwm(l_pwm),.r_en(r_en),.l_en(l_en),
         .control_enable(control_enable),.fault_latched(fault_latched),.fault_code(fault_code),
         .heater_relay(heater_relay));
