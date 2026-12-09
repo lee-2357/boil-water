@@ -150,9 +150,8 @@ module tec_temperature_control #(
         .enable(actuator_enable && !full_power),.tick(control_tick),
         .target_mdeg(target_mdeg),
         .temperature_mdeg(temperature_mdeg),.command_permille(pid_command));
-    // Heating only: stop heating immediately when measured temp > target temp or PID >= 0.
-    wire over_target = (deficit_mdeg < 0);
-    wire signed [15:0] heating_command = (!over_target && pid_command < 0) ? pid_command : 16'sd0;
+    // Heating only: positive (cooling) PID output is clamped to zero; over-target still follows PID result.
+    wire signed [15:0] heating_command = pid_command < 0 ? pid_command : 16'sd0;
     wire signed [15:0] bridge_command = full_power ? -$signed(bridge_limit_permille) :
         (heating_command < -$signed(bridge_limit_permille) ? -$signed(bridge_limit_permille) : heating_command);
     wire [15:0] heating_demand = RELAY_LIMIT_PERMILLE;

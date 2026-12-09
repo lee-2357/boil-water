@@ -1,14 +1,14 @@
 function outputDir = water_staircase(port)
-% WATER_STAIRCASE Read/log at 1 Hz; heat to 70 C and verify stability.
+% WATER_STAIRCASE Read/log at 1 Hz; 40:10:80 C, 120 s stable per stage.
 % Run: water_staircase("COM18"). This sends RUN and starts actual heating.
 % No PING is sent. Requires the new firmware with no host watchdog.
 % Run water_staircase("selftest") for offline parsing/stability checks.
-if nargin < 1, port = "COM13"; end
+if nargin < 1, port = "COM18"; end
 if strcmpi(port,"selftest")
     selftest(); outputDir = ""; return;
 end
-targets = 70;
-stableSeconds = 180;
+targets = 50:10:80;
+stableSeconds = 120;
 toleranceC = 0.2;
 slopeLimit = 0.1; % C/minute
 stageTimeout = 7200; % two hours including stabilization
@@ -52,7 +52,7 @@ for target = targets
     waitReport(sp,@(s) s.E==1 && s.S=="R" && abs(s.SP-target)<0.0005,5);
     stageStart = toc(clock); lastRx = stageStart; nextSample = stageStart+1;
     previousQ = NaN; latest = []; points = zeros(0,4);
-    holdStarted = NaN; holdSeconds = 120 * (target == 50) + 720 * (target == 70);
+    holdStarted = NaN; holdSeconds = 0; % Advance after 120 continuous stable seconds; no extra hold.
     fprintf('Target %.1f C: waiting for %d continuous stable seconds, then %d s hold\n',target,stableSeconds,holdSeconds);
     while true
         now = toc(clock);
@@ -156,7 +156,7 @@ if abs(s.T-target)>tolerance
     points=zeros(0,4); return;
 end
 points(end+1,:)=[now,s.T,-s.U,s.H];
-% Retain a sample at or before the window boundary for a full 300 seconds.
+% Retain a sample at or before the window boundary for the full requested stability interval.
 while size(points,1)>1 && points(2,1)<=now-seconds
     points(1,:)=[];
 end

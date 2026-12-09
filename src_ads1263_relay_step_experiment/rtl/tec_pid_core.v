@@ -37,12 +37,13 @@ module tec_pid_fixed #(
     input wire [31:0] target_mdeg,
     output reg signed [15:0] command_permille
 );
-    // Positive error -> over target (stop heating). Derivative on measurement avoids setpoint kick.
+    // Positive error -> over target. Derivative on measurement avoids setpoint kick.
     // Fixed Ts supplied by top; last valid measurement is held between ADC frames.
-    // Target segments: <51 C (cap 50%, init I 0%, KI=13),
+    // Target segments: <51 C (cap 50%, init I 0%, KI=256),
     //                  51..<66 C (cap 70%, init I 40%, KI=13),
     //                  >=66 C (cap 100%, init I 70%, KI=512).
-    // All segments use KP_Q8 (100000) and decay I toward 0 at 0.5%/s when temp > target.
+    // All segments use KP_Q8 (100000); I integrates normally for both error<0 and error>0
+    // within [-LIMIT_Q8, 0], and duty follows P+I+D (clamped to heating-only <= 0).
     localparam signed [15:0] MAX_LIMIT_S16 = LIMIT_PERMILLE;
     wire mid_profile = target_mdeg>=32'd51000 && target_mdeg<32'd66000;
     wire high_profile = target_mdeg>=32'd66000;
@@ -54,8 +55,6 @@ module tec_pid_fixed #(
         active_limit_permille : raw_init_permille;
     wire signed [63:0] LIMIT_Q8 = $signed(active_limit_permille)*64'sd25600;
     wire signed [63:0] INIT_I_Q8 = -$signed(init_permille)*64'sd25600;
-    // 0.5%/s = 5 permille/s = (5 * 25600 * CONTROL_MS / 1000) Q8 per tick = 128 * CONTROL_MS.
-    localparam signed [63:0] DECAY_STEP_Q8 = 64'sd128 * CONTROL_MS;
     reg [3:0] state;
     reg signed [31:0] error_mdeg, delta_mdeg;
     reg signed [31:0] previous_temp_mdeg;
@@ -94,11 +93,8 @@ module tec_pid_fixed #(
                 d_term<=delta_mdeg*$signed(KD_Q8); state<=2;
             end
             2: begin
-                // When temp > target, decay heating integral toward 0 at 0.5%/s across all segments.
-                if (error_mdeg > 0)
-                    candidate_i <= (integral_q8 + DECAY_STEP_Q8 > 0) ? 64'sd0 : (integral_q8 + DECAY_STEP_Q8);
-                else
-                    candidate_i <= integral_q8 + i_step;
+                // Integrate normally for both below-target and above-target errors.
+                candidate_i <= integral_q8 + i_step;
                 state<=3;
             end
             3: begin
@@ -112,7 +108,7 @@ module tec_pid_fixed #(
                 state<=5;
             end
             5: begin
-                // Conditional integration: always allow over-target decay;
+                // Conditional integration: always allow over-target unwinding;
                 // freeze further negative windup when already saturated at -LIMIT_Q8.
                 if (error_mdeg > 0) chosen_i<=candidate_i;
                 else if (candidate_sum< -LIMIT_Q8 && error_mdeg<0) chosen_i<=integral_q8;
@@ -125,8 +121,7 @@ module tec_pid_fixed #(
                 state<=7;
             end
             7: begin
-                if(error_mdeg>0) begin command_permille<=16'sd0; state<=0; end
-                else if(result_q8>=0) begin command_permille<=16'sd0; state<=0; end
+                if(result_q8>=0) begin command_permille<=16'sd0; state<=0; end
                 else if(result_q8< -LIMIT_Q8) begin command_permille<= -active_limit_permille; state<=0; end
                 else begin
                     result_negative<=result_q8[63]; duty_numerator<=result_magnitude;
